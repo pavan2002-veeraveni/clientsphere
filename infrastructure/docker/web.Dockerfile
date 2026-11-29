@@ -2,10 +2,11 @@ FROM node:22-alpine AS base
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared-types/package.json packages/shared-types/
 COPY packages/validation/package.json packages/validation/
 COPY packages/api-contracts/package.json packages/api-contracts/
+COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 
 RUN pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
