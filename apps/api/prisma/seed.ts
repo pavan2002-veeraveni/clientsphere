@@ -1,5 +1,10 @@
+import path from 'node:path';
+import { config as loadDotenv } from 'dotenv';
 import { PrismaClient, SystemRoleCode, LeadStatus, OpportunityStatus, OpportunityTeamRole, ShareAccessLevel, ActivityType, TaskPriority, TaskStatus, IntegrationType, ConsentChannel, ConsentStatus, AutomationTriggerType } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+
+loadDotenv({ path: path.resolve(process.cwd(), '../../.env') });
+loadDotenv();
 
 const prisma = new PrismaClient();
 

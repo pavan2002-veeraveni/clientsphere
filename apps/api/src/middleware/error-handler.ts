@@ -32,6 +32,18 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    logger.error({ err, requestId: req.requestId }, 'Database initialization/connection error');
+    res.status(503).json({
+      success: false,
+      message: 'Database is unavailable or not initialized. Check DATABASE_URL and migrations.',
+      code: ERROR_CODES.SERVICE_UNAVAILABLE,
+      errors: [],
+      requestId: req.requestId,
+    });
+    return;
+  }
+
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === 'P2002') {
       res.status(409).json({
