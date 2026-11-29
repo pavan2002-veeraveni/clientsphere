@@ -1,6 +1,13 @@
 import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { CustomFieldEntity, CustomFieldType, SystemRoleCode } from '@prisma/client';
+import {
+  CustomFieldEntity,
+  CustomFieldType,
+  Prisma,
+  ShareAccessLevel,
+  SystemRoleCode,
+  UserStatus,
+} from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../database/prisma.js';
 import { authenticate, requirePermission, resolveTenant } from '../../middleware/auth.js';
@@ -201,3 +208,183 @@ organizationsRouter.post('/notifications/:id/read', async (req: Request, res: Re
   });
   sendSuccess(res, 'Notification marked read', null);
 });
+
+organizationsRouter.patch(
+  '/current',
+  requirePermission('organization', 'manage'),
+  validate({
+    body: z.object({
+      name: z.string().min(2).max(120).optional(),
+      settings: z.record(z.unknown()).optional(),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const updated = await prisma.organization.update({
+      where: { id: req.auth!.organizationId },
+      data: {
+        ...(req.body.name ? { name: req.body.name } : {}),
+        ...(req.body.settings ? { settings: req.body.settings as Prisma.InputJsonValue } : {}),
+      },
+    });
+    await recordAudit({
+      organizationId: req.auth!.organizationId,
+      actorId: req.auth!.userId,
+      action: 'ORGANIZATION_UPDATED',
+      resourceType: 'ORGANIZATION',
+      resourceId: updated.id,
+      requestId: req.requestId,
+      isSensitive: true,
+    });
+    sendSuccess(res, 'Organization settings updated', updated);
+  }
+);
+
+organizationsRouter.patch(
+  '/users/:id/status',
+  requirePermission('organization', 'manage'),
+  validate({ body: z.object({ status: z.enum(['ACTIVE', 'SUSPENDED', 'DISABLED']) }) }),
+  async (req: Request, res: Response) => {
+    const orgId = req.auth!.organizationId;
+    const targetId = String(req.params.id);
+    const user = await prisma.user.findFirst({ where: { id: targetId, organizationId: orgId } });
+    if (!user) throw new NotFoundError('User');
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.user.update({
+        where: { id: user.id },
+        data: { status: req.body.status as UserStatus },
+        select: { id: true, email: true, status: true },
+      });
+      if (req.body.status !== 'ACTIVE') {
+        await tx.userSession.updateMany({
+          where: { userId: user.id, organizationId: orgId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+      await recordAudit(
+        {
+          organizationId: orgId,
+          actorId: req.auth!.userId,
+          action: 'USER_STATUS_CHANGED',
+          resourceType: 'USER',
+          resourceId: user.id,
+          requestId: req.requestId,
+          changes: { previousStatus: user.status, newStatus: req.body.status },
+          isSensitive: true,
+        },
+        tx
+      );
+      return next;
+    });
+
+    sendSuccess(res, 'User account status updated', updated);
+  }
+);
+
+organizationsRouter.get('/shares', requirePermission('organization', 'read'), async (req: Request, res: Response) => {
+  const shares = await prisma.recordShare.findMany({
+    where: { organizationId: req.auth!.organizationId },
+    include: {
+      sharedWith: { select: { id: true, firstName: true, lastName: true, email: true } },
+      grantedBy: { select: { id: true, firstName: true, lastName: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  sendSuccess(res, 'Record shares retrieved', shares);
+});
+
+organizationsRouter.post(
+  '/shares',
+  requirePermission('organization', 'read'),
+  validate({
+    body: z.object({
+      entityType: z.enum(['LEAD', 'OPPORTUNITY']),
+      entityId: z.string().min(1),
+      sharedWithId: z.string().min(1),
+      accessLevel: z.enum(['READ', 'WRITE']).default('READ'),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const orgId = req.auth!.organizationId;
+    const recipient = await prisma.user.findFirst({
+      where: { id: req.body.sharedWithId, organizationId: orgId, status: 'ACTIVE' },
+    });
+    if (!recipient) throw new NotFoundError('Share recipient user');
+
+    const share = await prisma.recordShare.upsert({
+      where: {
+        organizationId_entityType_entityId_sharedWithId: {
+          organizationId: orgId,
+          entityType: req.body.entityType,
+          entityId: req.body.entityId,
+          sharedWithId: recipient.id,
+        },
+      },
+      update: { accessLevel: req.body.accessLevel as ShareAccessLevel },
+      create: {
+        organizationId: orgId,
+        entityType: req.body.entityType,
+        entityId: req.body.entityId,
+        sharedWithId: recipient.id,
+        grantedById: req.auth!.userId,
+        accessLevel: req.body.accessLevel as ShareAccessLevel,
+      },
+    });
+    await recordAudit({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      action: 'RECORD_SHARED',
+      resourceType: req.body.entityType,
+      resourceId: req.body.entityId,
+      requestId: req.requestId,
+      changes: { sharedWithId: recipient.id, accessLevel: req.body.accessLevel },
+      isSensitive: true,
+    });
+    sendSuccess(res, 'Record shared successfully', share, 201);
+  }
+);
+
+organizationsRouter.delete('/shares/:id', async (req: Request, res: Response) => {
+  await prisma.recordShare.deleteMany({
+    where: { id: String(req.params.id), organizationId: req.auth!.organizationId },
+  });
+  sendSuccess(res, 'Record share revoked', null);
+});
+
+organizationsRouter.get('/custom-field-values/:entityId', async (req: Request, res: Response) => {
+  const values = await prisma.customFieldValue.findMany({
+    where: { organizationId: req.auth!.organizationId, entityId: String(req.params.entityId) },
+    include: { customField: true },
+  });
+  sendSuccess(res, 'Custom field values retrieved', values);
+});
+
+organizationsRouter.put(
+  '/custom-field-values',
+  validate({
+    body: z.object({
+      customFieldId: z.string().min(1),
+      entityId: z.string().min(1),
+      value: z.unknown(),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const orgId = req.auth!.organizationId;
+    const field = await prisma.customField.findFirst({
+      where: { id: req.body.customFieldId, organizationId: orgId },
+    });
+    if (!field) throw new NotFoundError('Custom field');
+
+    const saved = await prisma.customFieldValue.upsert({
+      where: { customFieldId_entityId: { customFieldId: field.id, entityId: req.body.entityId } },
+      update: { value: req.body.value as Prisma.InputJsonValue },
+      create: {
+        organizationId: orgId,
+        customFieldId: field.id,
+        entityId: req.body.entityId,
+        value: req.body.value as Prisma.InputJsonValue,
+      },
+    });
+    sendSuccess(res, 'Custom field value saved', saved);
+  }
+);

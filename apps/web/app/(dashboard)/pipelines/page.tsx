@@ -2,11 +2,13 @@
 
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiGet, apiPost, extractApiError } from '@/lib/api-client';
+import { Plus, Sliders } from 'lucide-react';
+import { apiGet, apiPatch, apiPost, extractApiError } from '@/lib/api-client';
 import { formatCurrency } from '@/lib/utils';
-import { useToast } from '@/providers/app-providers';
+import { useAuth, useToast } from '@/providers/app-providers';
 import { Badge, Card } from '@/components/ui/card';
-import { ErrorState, Select, Skeleton } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { ErrorState, Input, Modal, Select, Skeleton } from '@/components/ui/input';
 
 interface StageItem {
   id: string;
@@ -35,8 +37,14 @@ interface OppItem {
 
 export default function PipelinesPage() {
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
   const { pushToast } = useToast();
   const [draggingOppId, setDraggingOppId] = useState<string | null>(null);
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string>('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editStage, setEditStage] = useState<StageItem | null>(null);
+  const [newPipelineName, setNewPipelineName] = useState('');
+  const [stageProb, setStageProb] = useState(50);
 
   const pipelinesQuery = useQuery({
     queryKey: ['pipelines'],
@@ -59,28 +67,70 @@ export default function PipelinesPage() {
     onError: (err) => pushToast(extractApiError(err), 'error'),
   });
 
-  if (pipelinesQuery.isLoading || oppsQuery.isLoading) {
-    return <Skeleton className="h-96 w-full" />;
-  }
+  const createPipelineMutation = useMutation({
+    mutationFn: () =>
+      apiPost('/pipelines', {
+        name: newPipelineName,
+        isDefault: false,
+        stages: [
+          { name: 'Qualified', position: 1, probability: 20, isWon: false, isLost: false },
+          { name: 'Evaluation', position: 2, probability: 55, isWon: false, isLost: false },
+          { name: 'Closed Won', position: 3, probability: 100, isWon: true, isLost: false, color: '#10b981' },
+          { name: 'Closed Lost', position: 4, probability: 0, isWon: false, isLost: true, color: '#ef4444' },
+        ],
+      }),
+    onSuccess: () => {
+      pushToast('Custom pipeline created', 'success');
+      setNewPipelineName('');
+      setCreateOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['pipelines'] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
 
+  const updateStageMutation = useMutation({
+    mutationFn: () =>
+      apiPatch(`/pipelines/${pipeline!.id}/stages/${editStage!.id}`, { probability: Number(stageProb) }),
+    onSuccess: () => {
+      pushToast('Stage probability updated', 'success');
+      setEditStage(null);
+      void queryClient.invalidateQueries({ queryKey: ['pipelines'] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
+
+  if (pipelinesQuery.isLoading || oppsQuery.isLoading) return <Skeleton className="h-96 w-full" />;
   if (pipelinesQuery.error || oppsQuery.error) {
     return <ErrorState message={extractApiError(pipelinesQuery.error || oppsQuery.error)} />;
   }
 
-  const pipeline = pipelinesQuery.data?.[0];
-  if (!pipeline) {
-    return <ErrorState message="No active pipeline configured for this organization." />;
-  }
+  const pipelines = pipelinesQuery.data ?? [];
+  const pipeline = pipelines.find((p) => p.id === selectedPipelineId) ?? pipelines[0];
+  if (!pipeline) return <ErrorState message="No active pipeline configured." />;
 
   const opps = (oppsQuery.data ?? []).filter((o) => o.pipelineId === pipeline.id);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">{pipeline.name} – Kanban Board</h1>
-        <p className="text-sm text-slate-500">
-          Drag deals across stages or use the stage selector to update weighted pipeline probabilities.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">{pipeline.name} – Kanban Board</h1>
+          <p className="text-sm text-slate-500">
+            Drag deals across stages, configure stage probabilities, or switch pipelines.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Select className="w-56" value={pipeline.id} onChange={(e) => setSelectedPipelineId(e.target.value)}>
+            {pipelines.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </Select>
+          {hasPermission('pipelines:manage') ? (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" /> New Pipeline
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex gap-4 overflow-x-auto pb-4">
@@ -109,7 +159,22 @@ export default function PipelinesPage() {
                     {stage.probability}% prob · {formatCurrency(stageSum)}
                   </p>
                 </div>
-                <Badge>{stageOpps.length}</Badge>
+                <div className="flex items-center gap-1">
+                  <Badge>{stageOpps.length}</Badge>
+                  {hasPermission('pipelines:manage') ? (
+                    <button
+                      onClick={() => {
+                        setEditStage(stage);
+                        setStageProb(stage.probability);
+                      }}
+                      className="rounded p-1 text-slate-500 hover:bg-slate-200"
+                      title="Configure stage probability"
+                      aria-label={`Configure ${stage.name}`}
+                    >
+                      <Sliders className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="space-y-2.5">
@@ -150,6 +215,29 @@ export default function PipelinesPage() {
           );
         })}
       </div>
+
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Custom Pipeline">
+        <div className="space-y-3">
+          <Input placeholder="Pipeline Name (e.g. Mid-Market Velocity)" value={newPipelineName} onChange={(e) => setNewPipelineName(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button disabled={!newPipelineName || createPipelineMutation.isPending} onClick={() => createPipelineMutation.mutate()}>
+              Create Pipeline
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!editStage} onClose={() => setEditStage(null)} title={`Configure Stage: ${editStage?.name ?? ''}`}>
+        <div className="space-y-3">
+          <label className="block text-xs font-medium">Stage Probability (%)</label>
+          <Input type="number" min={0} max={100} value={stageProb} onChange={(e) => setStageProb(Number(e.target.value))} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setEditStage(null)}>Cancel</Button>
+            <Button onClick={() => updateStageMutation.mutate()}>Save Probability</Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

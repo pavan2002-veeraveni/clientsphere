@@ -6,8 +6,9 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createContactSchema } from '@clientsphere/validation';
 import type { z } from 'zod';
-import { Building2, Link2, Plus, Trash2 } from 'lucide-react';
-import { apiDelete, apiGet, apiPost, extractApiError } from '@/lib/api-client';
+import { Building2, Link2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { apiDelete, apiGet, apiPatch, apiPost, extractApiError } from '@/lib/api-client';
+import { formatCurrency, formatDateTime } from '@/lib/utils';
 import { useToast } from '@/providers/app-providers';
 import { Badge, Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,6 +23,7 @@ interface ContactItem {
   email: string | null;
   phone: string | null;
   jobTitle: string | null;
+  version: number;
   companies: Array<{
     id: string;
     role: string | null;
@@ -30,7 +32,11 @@ interface ContactItem {
     company: { id: string; name: string; domain: string | null };
   }>;
   opportunities?: Array<{
+    role: string | null;
     opportunity: { id: string; name: string; amount: string | number; stage: { name: string } };
+  }>;
+  activityAssociations?: Array<{
+    activity: { id: string; type: string; subject: string; occurredAt: string };
   }>;
 }
 
@@ -44,9 +50,12 @@ export default function ContactsPage() {
   const { pushToast } = useToast();
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [linkCompanyId, setLinkCompanyId] = useState('');
   const [linkRole, setLinkRole] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editPhone, setEditPhone] = useState('');
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['contacts', search],
@@ -74,6 +83,18 @@ export default function ContactsPage() {
       pushToast('Contact created', 'success');
       reset();
       setCreateOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['contacts'] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
+
+  const editMutation = useMutation({
+    mutationFn: (d: { id: string; version: number }) =>
+      apiPatch(`/contacts/${d.id}`, { jobTitle: editTitle, phone: editPhone, version: d.version }),
+    onSuccess: () => {
+      pushToast('Contact updated', 'success');
+      setEditOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['contact-detail', selectedId] });
       void queryClient.invalidateQueries({ queryKey: ['contacts'] });
     },
     onError: (err) => pushToast(extractApiError(err), 'error'),
@@ -153,10 +174,7 @@ export default function ContactsPage() {
                 {contacts.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
-                      <button
-                        className="font-medium text-blue-700 hover:underline"
-                        onClick={() => setSelectedId(c.id)}
-                      >
+                      <button className="font-medium text-blue-700 hover:underline" onClick={() => setSelectedId(c.id)}>
                         {c.firstName} {c.lastName}
                       </button>
                       <div className="text-xs text-slate-500">{c.email || '—'}</div>
@@ -179,7 +197,7 @@ export default function ContactsPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Button size="sm" variant="outline" onClick={() => setSelectedId(c.id)}>
-                        Relationships
+                        Profile & M2M
                       </Button>
                     </td>
                   </tr>
@@ -213,18 +231,31 @@ export default function ContactsPage() {
         </form>
       </Modal>
 
-      <Modal open={!!selectedId} onClose={() => setSelectedId(null)} title="Contact Profile & Companies">
+      <Modal open={!!selectedId} onClose={() => setSelectedId(null)} title="Contact Profile, Companies & Opportunities">
         {detailQuery.isLoading || !detailQuery.data ? (
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-44 w-full" />
         ) : (
           <div className="space-y-4">
-            <div>
-              <h3 className="text-lg font-semibold">
-                {detailQuery.data.firstName} {detailQuery.data.lastName}
-              </h3>
-              <p className="text-xs text-slate-500">
-                {detailQuery.data.jobTitle || '—'} · {detailQuery.data.email || '—'}
-              </p>
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-lg font-semibold">
+                  {detailQuery.data.firstName} {detailQuery.data.lastName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {detailQuery.data.jobTitle || '—'} · {detailQuery.data.email || '—'}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setEditTitle(detailQuery.data.jobTitle || '');
+                  setEditPhone(detailQuery.data.phone || '');
+                  setEditOpen(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </Button>
             </div>
 
             <div>
@@ -233,10 +264,7 @@ export default function ContactsPage() {
               </h4>
               <ul className="space-y-2">
                 {detailQuery.data.companies.map((cc) => (
-                  <li
-                    key={cc.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm"
-                  >
+                  <li key={cc.id} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm">
                     <div>
                       <span className="font-medium">{cc.company.name}</span>
                       {cc.role ? <span className="ml-2 text-xs text-slate-500">Role: {cc.role}</span> : null}
@@ -263,22 +291,57 @@ export default function ContactsPage() {
                     <option key={co.id} value={co.id}>{co.name}</option>
                   ))}
                 </Select>
-                <Input
-                  placeholder="Role (e.g. Board Advisor)"
-                  value={linkRole}
-                  onChange={(e) => setLinkRole(e.target.value)}
-                />
+                <Input placeholder="Role (e.g. Board Advisor)" value={linkRole} onChange={(e) => setLinkRole(e.target.value)} />
               </div>
-              <Button
-                size="sm"
-                disabled={!linkCompanyId || linkCompanyMutation.isPending}
-                onClick={() => linkCompanyMutation.mutate()}
-              >
+              <Button size="sm" disabled={!linkCompanyId || linkCompanyMutation.isPending} onClick={() => linkCompanyMutation.mutate()}>
                 <Link2 className="h-3.5 w-3.5" /> Link Company
               </Button>
             </div>
+
+            <div>
+              <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Associated Opportunities ({detailQuery.data.opportunities?.length ?? 0})
+              </h4>
+              <ul className="space-y-1 text-xs">
+                {(detailQuery.data.opportunities ?? []).map((o) => (
+                  <li key={o.opportunity.id} className="flex justify-between rounded border border-slate-100 px-3 py-1.5">
+                    <span>{o.opportunity.name} <Badge>{o.opportunity.stage.name}</Badge></span>
+                    <span className="font-semibold">{formatCurrency(o.opportunity.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Activity Timeline
+              </h4>
+              <ul className="space-y-1 text-xs">
+                {(detailQuery.data.activityAssociations ?? []).map((a) => (
+                  <li key={a.activity.id} className="flex justify-between rounded border border-slate-100 px-3 py-1.5">
+                    <span><Badge className="mr-1">{a.activity.type}</Badge>{a.activity.subject}</span>
+                    <span className="text-slate-400">{formatDateTime(a.activity.occurredAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Contact">
+        {detailQuery.data ? (
+          <div className="space-y-3">
+            <Input placeholder="Job Title" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+            <Input placeholder="Phone" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
+              <Button onClick={() => editMutation.mutate({ id: detailQuery.data.id, version: detailQuery.data.version })}>
+                Save Contact
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

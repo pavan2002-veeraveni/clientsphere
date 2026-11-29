@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
   BarChart3,
+  Bell,
   Building2,
   CheckSquare,
   Contact2,
@@ -24,7 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/providers/app-providers';
-import { cn } from '@/lib/utils';
+import { useMarkNotificationRead, useNotifications } from '@/hooks/use-crm';
+import { cn, formatDateTime } from '@/lib/utils';
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -48,7 +50,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, isLoading, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const notificationsQuery = useNotifications(!!user);
+  const markReadMutation = useMarkNotificationRead();
+  const unreadCount = (notificationsQuery.data ?? []).filter((n) => !n.readAt).length;
 
   useEffect(() => {
     if (!isLoading && !user) {
@@ -172,16 +178,66 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <form onSubmit={handleGlobalSearch} className="relative w-full max-w-xs">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search leads, companies..."
-              aria-label="Global CRM Search"
-              className="h-9 w-full rounded-md border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm focus:border-blue-600 focus:bg-white focus:outline-none"
-            />
-          </form>
+          <div className="flex items-center gap-3">
+            <form onSubmit={handleGlobalSearch} className="relative w-full max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search leads, companies..."
+                aria-label="Global CRM Search"
+                className="h-9 w-full rounded-md border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </form>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((o) => !o)}
+                className="relative rounded-md p-2 text-slate-600 hover:bg-slate-100"
+                aria-label="Notifications"
+              >
+                <Bell className="h-5 w-5" />
+                {unreadCount > 0 ? (
+                  <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
+                    {unreadCount}
+                  </span>
+                ) : null}
+              </button>
+              {notifOpen ? (
+                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-lg z-50">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Notifications ({unreadCount} unread)
+                  </p>
+                  {(notificationsQuery.data ?? []).length === 0 ? (
+                    <p className="text-xs text-slate-500 py-2">No notifications yet.</p>
+                  ) : (
+                    <ul className="max-h-64 space-y-2 overflow-y-auto text-xs">
+                      {(notificationsQuery.data ?? []).slice(0, 8).map((n) => (
+                        <li
+                          key={n.id}
+                          className={`rounded-lg border p-2 ${n.readAt ? 'border-slate-100 bg-white' : 'border-blue-200 bg-blue-50/50'}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold text-slate-900">{n.title}</span>
+                            {!n.readAt ? (
+                              <button
+                                onClick={() => markReadMutation.mutate(n.id)}
+                                className="text-[11px] text-blue-700 hover:underline shrink-0"
+                              >
+                                Mark read
+                              </button>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 text-slate-600">{n.message}</p>
+                          <p className="mt-0.5 text-[10px] text-slate-400">{formatDateTime(n.createdAt)}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
         </header>
 
         <main className="flex-1 p-4 lg:p-8">{children}</main>

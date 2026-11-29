@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../database/prisma.js';
 import { authenticate, requirePermission, resolveTenant } from '../../middleware/auth.js';
@@ -70,5 +71,51 @@ forecastingRouter.post(
       },
     });
     sendSuccess(res, 'Forecast period created', period, 201);
+  }
+);
+
+forecastingRouter.post(
+  '/targets',
+  requirePermission('organization', 'manage'),
+  validate({
+    body: z.object({
+      forecastPeriodId: z.string().min(1),
+      teamId: z.string().optional(),
+      userId: z.string().optional(),
+      targetAmount: z.coerce.number().positive(),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const target = await prisma.salesTarget.create({
+      data: {
+        organizationId: req.auth!.organizationId,
+        forecastPeriodId: req.body.forecastPeriodId,
+        teamId: req.body.teamId || null,
+        userId: req.body.userId || null,
+        targetAmount: req.body.targetAmount,
+      },
+    });
+    sendSuccess(res, 'Sales target created', target, 201);
+  }
+);
+
+forecastingRouter.post(
+  '/snapshots',
+  requirePermission('analytics', 'read'),
+  validate({
+    body: z.object({
+      forecastPeriodId: z.string().min(1),
+      metrics: z.record(z.unknown()),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const snapshot = await prisma.forecastSnapshot.create({
+      data: {
+        organizationId: req.auth!.organizationId,
+        forecastPeriodId: req.body.forecastPeriodId,
+        metrics: req.body.metrics as Prisma.InputJsonValue,
+      },
+    });
+    sendSuccess(res, 'Forecast snapshot saved', snapshot, 201);
   }
 );

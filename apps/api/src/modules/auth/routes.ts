@@ -121,3 +121,18 @@ authRouter.get('/me', authenticate, async (req: Request, res: Response) => {
   const user = await authService.getMe(req.auth!.userId, req.auth!.organizationId);
   sendSuccess(res, 'Authenticated profile retrieved', user);
 });
+
+authRouter.get('/sessions', authenticate, async (req: Request, res: Response) => {
+  const sessions = await authService.listSessions(req.auth!.userId, req.auth!.organizationId);
+  sendSuccess(res, 'Active sessions retrieved', sessions);
+});
+
+authRouter.delete('/sessions/:id', authenticate, async (req: Request, res: Response) => {
+  await authService.revokeSession(
+    String(req.params.id),
+    req.auth!.userId,
+    req.auth!.organizationId,
+    req.requestId
+  );
+  sendSuccess(res, 'Session revoked', null);
+});

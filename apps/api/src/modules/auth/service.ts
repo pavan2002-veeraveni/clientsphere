@@ -564,6 +564,46 @@ export class AuthService {
     if (!user) throw new UnauthorizedError();
     return mapUserDto(user);
   }
+
+  async listSessions(userId: string, organizationId: string) {
+    return prisma.userSession.findMany({
+      where: { userId, organizationId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: {
+        id: true,
+        ipAddress: true,
+        userAgent: true,
+        createdAt: true,
+        lastActiveAt: true,
+        expiresAt: true,
+      },
+      orderBy: { lastActiveAt: 'desc' },
+    });
+  }
+
+  async revokeSession(sessionId: string, userId: string, organizationId: string, requestId?: string) {
+    await prisma.$transaction(async (tx) => {
+      await tx.userSession.updateMany({
+        where: { id: sessionId, userId, organizationId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await tx.refreshToken.updateMany({
+        where: { sessionId, userId, organizationId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await recordAudit(
+        {
+          organizationId,
+          actorId: userId,
+          action: 'SESSION_REVOKED',
+          resourceType: 'USER_SESSION',
+          resourceId: sessionId,
+          requestId,
+          isSensitive: true,
+        },
+        tx
+      );
+    });
+  }
 }
 
 export const authService = new AuthService();

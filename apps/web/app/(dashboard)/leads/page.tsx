@@ -6,9 +6,9 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createLeadSchema } from '@clientsphere/validation';
 import type { z } from 'zod';
-import { ArrowRightLeft, Plus, Search, Sparkles } from 'lucide-react';
-import { apiDelete, apiGet, apiPost, extractApiError } from '@/lib/api-client';
-import { formatDate } from '@/lib/utils';
+import { ArrowRightLeft, Pencil, Plus, Search, Sparkles } from 'lucide-react';
+import { apiDelete, apiGet, apiPatch, apiPost, extractApiError } from '@/lib/api-client';
+import { formatDate, formatDateTime } from '@/lib/utils';
 import { useToast } from '@/providers/app-providers';
 import { Badge, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -24,14 +24,30 @@ interface LeadItem {
   phone: string | null;
   companyName: string | null;
   jobTitle: string | null;
+  industry: string | null;
   source: string;
   status: string;
   score: number;
   scoreCategory: string | null;
   version: number;
   createdAt: string;
+  ownerId?: string;
   owner?: { id: string; firstName: string; lastName: string };
-  leadScores?: Array<{ score: number; category: string; explanation: string; factors: Array<{ factor: string; points: number; reason: string }> }>;
+  leadScores?: Array<{
+    score: number;
+    category: string;
+    explanation: string;
+    factors: Array<{ factor: string; points: number; reason: string }>;
+  }>;
+  activityAssociations?: Array<{
+    activity: { id: string; type: string; subject: string; occurredAt: string; actor?: { firstName: string; lastName: string } };
+  }>;
+}
+
+interface OrgUserOption {
+  id: string;
+  firstName: string;
+  lastName: string;
 }
 
 export default function LeadsPage() {
@@ -41,7 +57,12 @@ export default function LeadsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [editStatus, setEditStatus] = useState('NEW');
+  const [editTitle, setEditTitle] = useState('');
+  const [editCompany, setEditCompany] = useState('');
+  const [assignOwnerId, setAssignOwnerId] = useState('');
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['leads', page, search, statusFilter],
@@ -52,6 +73,11 @@ export default function LeadsPage() {
         ...(search ? { search } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
       }),
+  });
+
+  const orgUsersQuery = useQuery({
+    queryKey: ['org-users-short'],
+    queryFn: async () => (await apiGet<{ users: OrgUserOption[] }>('/organizations/current')).data.users,
   });
 
   const detailQuery = useQuery({
@@ -77,6 +103,34 @@ export default function LeadsPage() {
       reset();
       setCreateOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['leads'] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: (d: { id: string; version: number }) =>
+      apiPatch(`/leads/${d.id}`, {
+        status: editStatus,
+        jobTitle: editTitle || undefined,
+        companyName: editCompany || undefined,
+        version: d.version,
+      }),
+    onSuccess: () => {
+      pushToast('Lead updated', 'success');
+      setEditOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['leads'] });
+      void queryClient.invalidateQueries({ queryKey: ['lead-detail', selectedLeadId] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
+
+  const assignMutation = useMutation({
+    mutationFn: (d: { id: string; ownerId: string }) => apiPost(`/leads/${d.id}/assign`, { ownerId: d.ownerId }),
+    onSuccess: () => {
+      pushToast('Lead owner reassigned', 'success');
+      setAssignOwnerId('');
+      void queryClient.invalidateQueries({ queryKey: ['leads'] });
+      void queryClient.invalidateQueries({ queryKey: ['lead-detail', selectedLeadId] });
     },
     onError: (err) => pushToast(extractApiError(err), 'error'),
   });
@@ -110,11 +164,10 @@ export default function LeadsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Leads</h1>
-          <p className="text-sm text-slate-500">Capture, score, qualify, and convert inbound & outbound prospects.</p>
+          <p className="text-sm text-slate-500">Capture, score, assign, qualify, and convert inbound & outbound prospects.</p>
         </div>
         <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4" />
-          New Lead
+          <Plus className="h-4 w-4" /> New Lead
         </Button>
       </div>
 
@@ -224,12 +277,7 @@ export default function LeadsPage() {
                 <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                   Previous
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page >= meta.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
+                <Button size="sm" variant="outline" disabled={page >= meta.totalPages} onClick={() => setPage((p) => p + 1)}>
                   Next
                 </Button>
               </div>
@@ -291,13 +339,9 @@ export default function LeadsPage() {
         </form>
       </Modal>
 
-      <Modal
-        open={!!selectedLeadId}
-        onClose={() => setSelectedLeadId(null)}
-        title="Lead Profile & Explainable Score"
-      >
+      <Modal open={!!selectedLeadId} onClose={() => setSelectedLeadId(null)} title="Lead Profile, Scoring & Activity">
         {detailQuery.isLoading || !detailQuery.data ? (
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-44 w-full" />
         ) : (
           <div className="space-y-4">
             <div className="flex items-start justify-between">
@@ -310,29 +354,78 @@ export default function LeadsPage() {
                 </p>
                 <p className="text-xs text-slate-500">{detailQuery.data.email || 'No email'}</p>
               </div>
-              <Badge variant={detailQuery.data.score >= 75 ? 'success' : 'info'}>
-                <Sparkles className="mr-1 h-3 w-3" /> Score {detailQuery.data.score}/100
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEditStatus(detailQuery.data.status);
+                    setEditTitle(detailQuery.data.jobTitle || '');
+                    setEditCompany(detailQuery.data.companyName || '');
+                    setEditOpen(true);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit
+                </Button>
+                <Badge variant={detailQuery.data.score >= 75 ? 'success' : 'info'}>
+                  <Sparkles className="mr-1 h-3 w-3" /> {detailQuery.data.score}/100
+                </Badge>
+              </div>
             </div>
 
             {detailQuery.data.leadScores?.[0] ? (
               <Card className="bg-slate-50">
-                <CardHeader className="py-3">
-                  <CardTitle className="text-sm">Explainable Scoring Breakdown</CardTitle>
+                <CardHeader className="py-2.5">
+                  <CardTitle className="text-xs uppercase text-slate-600">Explainable Score Factors</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-2 py-3 text-xs">
+                <CardContent className="space-y-1.5 py-2.5 text-xs">
                   <p className="text-slate-700">{detailQuery.data.leadScores[0].explanation}</p>
-                  <ul className="space-y-1">
-                    {detailQuery.data.leadScores[0].factors.map((f, idx) => (
-                      <li key={idx} className="flex justify-between">
-                        <span>{f.reason}</span>
-                        <span className="font-semibold text-emerald-700">+{f.points}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  {detailQuery.data.leadScores[0].factors.map((f, idx) => (
+                    <div key={idx} className="flex justify-between">
+                      <span>{f.reason}</span>
+                      <span className="font-semibold text-emerald-700">+{f.points}</span>
+                    </div>
+                  ))}
                 </CardContent>
               </Card>
             ) : null}
+
+            <div className="rounded-lg border border-slate-200 p-3 space-y-2 text-xs">
+              <p className="font-semibold text-slate-700">Reassign Lead Owner</p>
+              <div className="flex gap-2">
+                <Select value={assignOwnerId} onChange={(e) => setAssignOwnerId(e.target.value)}>
+                  <option value="">Select owner...</option>
+                  {(orgUsersQuery.data ?? []).map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.firstName} {u.lastName}
+                    </option>
+                  ))}
+                </Select>
+                <Button
+                  size="sm"
+                  disabled={!assignOwnerId || assignMutation.isPending}
+                  onClick={() => assignMutation.mutate({ id: detailQuery.data.id, ownerId: assignOwnerId })}
+                >
+                  Assign
+                </Button>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="mb-1.5 text-xs font-semibold uppercase text-slate-500">Activity Timeline</h4>
+              {(detailQuery.data.activityAssociations ?? []).length === 0 ? (
+                <p className="text-xs text-slate-400">No activities recorded yet.</p>
+              ) : (
+                <ul className="space-y-1.5 text-xs">
+                  {(detailQuery.data.activityAssociations ?? []).map((a) => (
+                    <li key={a.activity.id} className="flex justify-between rounded border border-slate-100 px-2.5 py-1.5">
+                      <span><Badge className="mr-1">{a.activity.type}</Badge>{a.activity.subject}</span>
+                      <span className="text-slate-400">{formatDateTime(a.activity.occurredAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
             <div className="flex flex-wrap justify-between gap-2 pt-2">
               <Button
@@ -358,6 +451,40 @@ export default function LeadsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Lead">
+        {detailQuery.data ? (
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium">Status</label>
+              <Select value={editStatus} onChange={(e) => setEditStatus(e.target.value)}>
+                <option value="NEW">New</option>
+                <option value="CONTACTED">Contacted</option>
+                <option value="QUALIFIED">Qualified</option>
+                <option value="UNQUALIFIED">Unqualified</option>
+                <option value="LOST">Lost</option>
+              </Select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">Company</label>
+              <Input value={editCompany} onChange={(e) => setEditCompany(e.target.value)} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium">Job Title</label>
+              <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
+              <Button
+                disabled={updateMutation.isPending}
+                onClick={() => updateMutation.mutate({ id: detailQuery.data.id, version: detailQuery.data.version })}
+              >
+                Save Changes
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

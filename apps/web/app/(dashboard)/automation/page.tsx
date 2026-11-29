@@ -18,7 +18,6 @@ interface RuleItem {
   delaySeconds: number;
   maxDepth: number;
   triggers: Array<{ eventType: string }>;
-  conditions: Array<{ field: string; operator: string; value: unknown }>;
   actions: Array<{ actionType: string; config: Record<string, unknown> }>;
 }
 
@@ -40,6 +39,7 @@ export default function AutomationPage() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const [open, setOpen] = useState(false);
+  const [expandedExecId, setExpandedExecId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [trigger, setTrigger] = useState('LEAD_CREATED');
   const [condField, setCondField] = useState('score');
@@ -73,13 +73,7 @@ export default function AutomationPage() {
             logicalGroup: 'AND',
           },
         ],
-        actions: [
-          {
-            actionType,
-            position: 0,
-            config: { title: actionTitle, priority: 'HIGH', dueInHours: 4 },
-          },
-        ],
+        actions: [{ actionType, position: 0, config: { title: actionTitle, priority: 'HIGH', dueInHours: 4 } }],
       }),
     onSuccess: () => {
       pushToast('Automation rule created', 'success');
@@ -137,17 +131,13 @@ export default function AutomationPage() {
                     Trigger: {rule.triggers.map((t) => t.eventType).join(', ')} · Max Depth: {rule.maxDepth}
                   </p>
                 </div>
-                <Badge variant={rule.isActive ? 'success' : 'default'}>
-                  {rule.isActive ? 'Active' : 'Paused'}
-                </Badge>
+                <Badge variant={rule.isActive ? 'success' : 'default'}>{rule.isActive ? 'Active' : 'Paused'}</Badge>
               </CardHeader>
               <CardContent className="space-y-3 text-xs">
                 <p className="text-slate-600">{rule.description || 'Event-driven CRM rule'}</p>
                 <div className="flex flex-wrap gap-1.5">
                   {rule.actions.map((a, i) => (
-                    <Badge key={i} variant="info">
-                      {a.actionType}
-                    </Badge>
+                    <Badge key={i} variant="info">{a.actionType}</Badge>
                   ))}
                   {rule.delaySeconds > 0 ? <Badge variant="warning">Delay {rule.delaySeconds}s</Badge> : null}
                 </div>
@@ -162,7 +152,7 @@ export default function AutomationPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Execution History & Recovery Logs</CardTitle>
+          <CardTitle>Execution History & Step Logs</CardTitle>
         </CardHeader>
         <CardContent>
           {execQuery.isLoading ? (
@@ -177,21 +167,20 @@ export default function AutomationPage() {
                     <div>
                       <span className="font-semibold">{ex.rule.name}</span>
                       <span className="ml-2 text-xs text-slate-500">
-                        {ex.eventType} ({ex.entityType}:{ex.entityId.slice(0, 8)}) · Depth {ex.depth}
+                        {ex.eventType} ({ex.entityType}:{ex.entityId.slice(0, 8)}) · Depth {ex.depth} · Attempt {ex.attemptCount}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Badge
-                        variant={
-                          ex.status === 'COMPLETED'
-                            ? 'success'
-                            : ex.status === 'FAILED'
-                              ? 'danger'
-                              : 'warning'
-                        }
-                      >
+                      <Badge variant={ex.status === 'COMPLETED' ? 'success' : ex.status === 'FAILED' ? 'danger' : 'warning'}>
                         {ex.status}
                       </Badge>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setExpandedExecId(expandedExecId === ex.id ? null : ex.id)}
+                      >
+                        {expandedExecId === ex.id ? 'Hide Logs' : `Logs (${ex.logs.length})`}
+                      </Button>
                       {(ex.status === 'FAILED' || ex.status === 'PENDING') ? (
                         <Button size="sm" variant="outline" onClick={() => retryMutation.mutate(ex.id)}>
                           <RefreshCw className="h-3.5 w-3.5" /> Retry
@@ -201,6 +190,16 @@ export default function AutomationPage() {
                   </div>
                   <p className="mt-1 text-xs text-slate-400">{formatDateTime(ex.createdAt)}</p>
                   {ex.errorMessage ? <p className="mt-1 text-xs text-red-600">{ex.errorMessage}</p> : null}
+                  {expandedExecId === ex.id ? (
+                    <ul className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-xs">
+                      {ex.logs.map((l) => (
+                        <li key={l.id} className="flex gap-2">
+                          <Badge>{l.step}</Badge>
+                          <span className="text-slate-600">{l.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -235,19 +234,12 @@ export default function AutomationPage() {
               <option value="SEND_SANDBOX_EMAIL">Send Sandbox Email</option>
               <option value="SCHEDULE_FOLLOW_UP">Schedule Follow-Up</option>
             </Select>
-            <Input
-              type="number"
-              placeholder="Delay (seconds)"
-              value={delaySeconds}
-              onChange={(e) => setDelaySeconds(Number(e.target.value))}
-            />
+            <Input type="number" placeholder="Delay (seconds)" value={delaySeconds} onChange={(e) => setDelaySeconds(Number(e.target.value))} />
           </div>
           <Input placeholder="Action task/notification title" value={actionTitle} onChange={(e) => setActionTitle(e.target.value)} />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button disabled={!name || createMutation.isPending} onClick={() => createMutation.mutate()}>
-              Save Rule
-            </Button>
+            <Button disabled={!name || createMutation.isPending} onClick={() => createMutation.mutate()}>Save Rule</Button>
           </div>
         </div>
       </Modal>

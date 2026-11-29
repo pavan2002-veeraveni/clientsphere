@@ -42,7 +42,7 @@ const { mockPrisma } = vi.hoisted(() => {
     opportunityContact: mockModel(),
     opportunityCompany: mockModel(),
     opportunityTeamMember: mockModel(),
-    activity: mockModel(),
+    activity: { ...mockModel(), groupBy: vi.fn().mockResolvedValue([]) },
     activityAssociation: mockModel(),
     task: mockModel(),
     call: mockModel(),
@@ -61,6 +61,7 @@ const { mockPrisma } = vi.hoisted(() => {
     automationExecutionLog: mockModel(),
     scheduledJob: mockModel(),
     forecastPeriod: mockModel(),
+    forecastSnapshot: mockModel(),
     salesTarget: mockModel(),
     leadScore: mockModel(),
     integration: mockModel(),
@@ -72,6 +73,7 @@ const { mockPrisma } = vi.hoisted(() => {
     auditLog: mockModel(),
     recordShare: mockModel(),
     customField: mockModel(),
+    customFieldValue: mockModel(),
     notification: mockModel(),
   };
   prismaObj.$transaction = vi.fn(async (cb: (tx: any) => Promise<any>) => cb(prismaObj));
@@ -363,5 +365,49 @@ describe('ClientSphere API Core, Security & Business Logic Tests', () => {
       .set('x-webhook-signature', validSig)
       .send(payload);
     expect(okCall.status).toBe(201);
+  });
+
+  it('suspends user account (revoking sessions), shares records, and serves rep performance', async () => {
+    const token = setupAuthUser('CRM_ADMIN', []);
+    mockPrisma.user.findFirst.mockResolvedValue({
+      id: 'user-2',
+      organizationId: 'org-acme',
+      status: 'ACTIVE',
+    });
+    mockPrisma.user.update.mockResolvedValue({
+      id: 'user-2',
+      email: 'rep2@acme.local',
+      status: 'SUSPENDED',
+    });
+
+    const susp = await request(app)
+      .patch('/api/v1/organizations/users/user-2/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'SUSPENDED' });
+    expect(susp.status).toBe(200);
+    expect(mockPrisma.userSession.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ userId: 'user-2', organizationId: 'org-acme' }) })
+    );
+
+    mockPrisma.user.findFirst.mockResolvedValue({ id: 'user-3', organizationId: 'org-acme', status: 'ACTIVE' });
+    const shareRes = await request(app)
+      .post('/api/v1/organizations/shares')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ entityType: 'LEAD', entityId: 'lead-1', sharedWithId: 'user-3', accessLevel: 'WRITE' });
+    expect(shareRes.status).toBe(201);
+
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: 'user-1', firstName: 'Priya', lastName: 'Nair', email: 'rep@acme.local', jobTitle: 'AE' },
+    ]);
+    mockPrisma.opportunity.findMany.mockResolvedValue([
+      { ownerId: 'user-1', status: 'WON', amount: 50000, probability: 100 },
+      { ownerId: 'user-1', status: 'OPEN', amount: 100000, probability: 50 },
+    ]);
+    const perf = await request(app)
+      .get('/api/v1/analytics/rep-performance')
+      .set('Authorization', `Bearer ${token}`);
+    expect(perf.status).toBe(200);
+    expect(perf.body.data[0].wonRevenue).toBe(50000);
+    expect(perf.body.data[0].weightedPipeline).toBe(50000);
   });
 });

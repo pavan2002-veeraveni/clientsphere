@@ -2,13 +2,13 @@
 
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Upload, GitMerge, XCircle } from 'lucide-react';
+import { Eye, GitMerge, ScanSearch, Upload, XCircle } from 'lucide-react';
 import { apiGet, apiPost, extractApiError } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/utils';
 import { useToast } from '@/providers/app-providers';
 import { Badge, Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input, Skeleton } from '@/components/ui/input';
+import { Input, Modal, Select, Skeleton } from '@/components/ui/input';
 
 interface PreviewResponse {
   headers: string[];
@@ -26,6 +26,7 @@ interface ImportJobItem {
   duplicateCount: number;
   errorCount: number;
   createdAt: string;
+  errors?: Array<{ id: string; rowNumber: number; fieldName: string | null; errorCode: string; message: string }>;
 }
 
 interface DuplicateCandidateItem {
@@ -36,6 +37,18 @@ interface DuplicateCandidateItem {
   confidenceScore: number;
   matchReasons: Array<{ detail: string }>;
 }
+
+const TARGET_FIELDS = [
+  'first_name',
+  'last_name',
+  'email',
+  'phone',
+  'company_name',
+  'job_title',
+  'industry',
+  'company_size',
+  'source',
+];
 
 const SAMPLE_CSV = `First Name,Last Name,E-Mail,Phone Number,Company,Title
 Maya,Lin,maya.lin@quantumsync.example.com,415-555-0133,QuantumSync Corp,VP Engineering
@@ -48,10 +61,17 @@ export default function ImportsPage() {
   const [csvContent, setCsvContent] = useState(SAMPLE_CSV);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [reportJobId, setReportJobId] = useState<string | null>(null);
 
   const jobsQuery = useQuery({
     queryKey: ['import-jobs'],
     queryFn: async () => (await apiGet<ImportJobItem[]>('/imports')).data,
+  });
+
+  const jobDetailQuery = useQuery({
+    queryKey: ['import-job-detail', reportJobId],
+    enabled: !!reportJobId,
+    queryFn: async () => (await apiGet<ImportJobItem>(`/imports/${reportJobId}`)).data,
   });
 
   const dupsQuery = useQuery({
@@ -77,6 +97,15 @@ export default function ImportsPage() {
       void queryClient.invalidateQueries({ queryKey: ['import-jobs'] });
       void queryClient.invalidateQueries({ queryKey: ['duplicate-candidates'] });
       void queryClient.invalidateQueries({ queryKey: ['leads'] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
+
+  const scanDuplicatesMutation = useMutation({
+    mutationFn: () => apiPost<{ candidates_found: number }>('/deduplication/scan', { entityType: 'LEAD', minConfidence: 0.6 }),
+    onSuccess: (res) => {
+      pushToast(`Duplicate scan completed (${res.data.candidates_found} candidates found)`, 'success');
+      void queryClient.invalidateQueries({ queryKey: ['duplicate-candidates'] });
     },
     onError: (err) => pushToast(extractApiError(err), 'error'),
   });
@@ -108,11 +137,16 @@ export default function ImportsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">CSV Imports & Duplicate Review</h1>
-        <p className="text-sm text-slate-500">
-          FastAPI-powered CSV normalization, validation, error reporting, and explainable duplicate review.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">CSV Imports & Duplicate Review</h1>
+          <p className="text-sm text-slate-500">
+            FastAPI-powered CSV normalization, column mapping, error reporting, and explainable duplicate review.
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => scanDuplicatesMutation.mutate()} disabled={scanDuplicatesMutation.isPending}>
+          <ScanSearch className="h-4 w-4" /> Scan Leads for Duplicates
+        </Button>
       </div>
 
       <Card>
@@ -143,12 +177,22 @@ export default function ImportsPage() {
 
           {preview ? (
             <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-4 space-y-3">
-              <p className="text-xs font-semibold text-blue-900">Suggested Column Mapping & Normalized Sample</p>
-              <div className="flex flex-wrap gap-2">
-                {Object.entries(mapping).map(([src, dest]) => (
-                  <Badge key={src} variant="info">
-                    {src} → {dest}
-                  </Badge>
+              <p className="text-xs font-semibold text-blue-900">Column Mapping ({preview.total_rows} rows detected)</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {preview.headers.map((h) => (
+                  <div key={h} className="flex items-center gap-2 text-xs">
+                    <span className="font-medium w-28 truncate">{h}</span>
+                    <Select
+                      className="h-8 text-xs"
+                      value={mapping[h] ?? ''}
+                      onChange={(e) => setMapping((m) => ({ ...m, [h]: e.target.value }))}
+                    >
+                      <option value="">(Ignore)</option>
+                      {TARGET_FIELDS.map((tf) => (
+                        <option key={tf} value={tf}>{tf}</option>
+                      ))}
+                    </Select>
+                  </div>
                 ))}
               </div>
             </div>
@@ -170,7 +214,12 @@ export default function ImportsPage() {
                   <li key={j.id} className="rounded-lg border border-slate-200 p-3">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold">{j.fileName}</span>
-                      <Badge variant={j.errorCount > 0 ? 'warning' : 'success'}>{j.status}</Badge>
+                      <div className="flex items-center gap-2">
+                        <Badge variant={j.errorCount > 0 ? 'warning' : 'success'}>{j.status}</Badge>
+                        <Button size="sm" variant="outline" onClick={() => setReportJobId(j.id)}>
+                          <Eye className="h-3.5 w-3.5" /> Report
+                        </Button>
+                      </div>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
                       Total: {j.totalRows} · Imported: {j.successCount} · Duplicates: {j.duplicateCount} · Errors: {j.errorCount}
@@ -200,9 +249,7 @@ export default function ImportsPage() {
                       <span className="font-semibold">{d.entityType} Match</span>
                       <Badge variant="warning">{Math.round(d.confidenceScore * 100)}% confidence</Badge>
                     </div>
-                    <p className="text-xs text-slate-600">
-                      {d.matchReasons.map((r) => r.detail).join(' · ')}
-                    </p>
+                    <p className="text-xs text-slate-600">{d.matchReasons.map((r) => r.detail).join(' · ')}</p>
                     <div className="flex gap-2">
                       <Button size="sm" onClick={() => mergeMutation.mutate(d.id)}>
                         <GitMerge className="h-3.5 w-3.5" /> Merge
@@ -218,6 +265,30 @@ export default function ImportsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Modal open={!!reportJobId} onClose={() => setReportJobId(null)} title="Import Validation & Error Report">
+        {jobDetailQuery.isLoading || !jobDetailQuery.data ? (
+          <Skeleton className="h-36 w-full" />
+        ) : (
+          <div className="space-y-3 text-xs">
+            <p className="font-semibold text-sm">{jobDetailQuery.data.fileName}</p>
+            <p className="text-slate-600">
+              Imported: {jobDetailQuery.data.successCount} · Flagged Duplicates: {jobDetailQuery.data.duplicateCount} · Errors: {jobDetailQuery.data.errorCount}
+            </p>
+            {(jobDetailQuery.data.errors ?? []).length === 0 ? (
+              <p className="text-emerald-700">Zero row validation errors.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {(jobDetailQuery.data.errors ?? []).map((e) => (
+                  <li key={e.id} className="rounded border border-red-200 bg-red-50 p-2 text-red-900">
+                    Row {e.rowNumber} ({e.fieldName || 'row'}): {e.message} [{e.errorCode}]
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

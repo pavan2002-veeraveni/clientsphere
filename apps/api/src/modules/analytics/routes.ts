@@ -185,3 +185,48 @@ analyticsRouter.get('/lead-priority', async (req: Request, res: Response) => {
   });
   sendSuccess(res, 'Lead priority queue computed', data);
 });
+
+analyticsRouter.get('/rep-performance', async (req: Request, res: Response) => {
+  const orgId = req.auth!.organizationId;
+  const [users, opportunities, activities] = await Promise.all([
+    prisma.user.findMany({
+      where: { organizationId: orgId, status: 'ACTIVE' },
+      select: { id: true, firstName: true, lastName: true, email: true, jobTitle: true },
+    }),
+    prisma.opportunity.findMany({
+      where: { organizationId: orgId, deletedAt: null },
+      select: { ownerId: true, status: true, amount: true, probability: true },
+    }),
+    prisma.activity.groupBy({
+      by: ['actorId'],
+      where: { organizationId: orgId },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const actMap = new Map(activities.map((a) => [a.actorId, a._count._all]));
+  const rows = users.map((u) => {
+    const owned = opportunities.filter((o) => o.ownerId === u.id);
+    const won = owned.filter((o) => o.status === OpportunityStatus.WON);
+    const open = owned.filter((o) => o.status === OpportunityStatus.OPEN);
+    return {
+      userId: u.id,
+      name: `${u.firstName} ${u.lastName}`,
+      jobTitle: u.jobTitle,
+      wonCount: won.length,
+      wonRevenue: won.reduce((s, o) => s + Number(o.amount), 0),
+      openCount: open.length,
+      openPipeline: open.reduce((s, o) => s + Number(o.amount), 0),
+      weightedPipeline: Math.round(
+        open.reduce((s, o) => s + Number(o.amount) * (o.probability / 100), 0)
+      ),
+      activitiesLogged: actMap.get(u.id) ?? 0,
+    };
+  });
+
+  sendSuccess(
+    res,
+    'Representative performance computed',
+    rows.sort((a, b) => b.wonRevenue - a.wonRevenue || b.openPipeline - a.openPipeline)
+  );
+});

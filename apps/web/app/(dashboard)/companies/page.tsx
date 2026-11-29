@@ -6,9 +6,9 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createCompanySchema } from '@clientsphere/validation';
 import type { z } from 'zod';
-import { Plus } from 'lucide-react';
-import { apiGet, apiPost, extractApiError } from '@/lib/api-client';
-import { formatCurrency } from '@/lib/utils';
+import { Pencil, Plus } from 'lucide-react';
+import { apiGet, apiPatch, apiPost, extractApiError } from '@/lib/api-client';
+import { formatCurrency, formatDateTime } from '@/lib/utils';
 import { useToast } from '@/providers/app-providers';
 import { Badge, Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -25,9 +25,13 @@ interface CompanyItem {
   annualRevenue: string | number | null;
   city: string | null;
   country: string | null;
+  version: number;
   _count?: { contacts: number; opportunities: number };
   contacts?: Array<{ role: string | null; contact: { id: string; firstName: string; lastName: string; email: string | null } }>;
   opportunities?: Array<{ opportunity: { id: string; name: string; amount: string | number; stage: { name: string } } }>;
+  activityAssociations?: Array<{
+    activity: { id: string; type: string; subject: string; occurredAt: string };
+  }>;
 }
 
 export default function CompaniesPage() {
@@ -35,7 +39,10 @@ export default function CompaniesPage() {
   const { pushToast } = useToast();
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editIndustry, setEditIndustry] = useState('');
+  const [editEmployees, setEditEmployees] = useState('');
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['companies', search],
@@ -63,6 +70,22 @@ export default function CompaniesPage() {
     onError: (err) => pushToast(extractApiError(err), 'error'),
   });
 
+  const editMutation = useMutation({
+    mutationFn: (d: { id: string; version: number }) =>
+      apiPatch(`/companies/${d.id}`, {
+        industry: editIndustry || undefined,
+        employeeCount: editEmployees ? Number(editEmployees) : undefined,
+        version: d.version,
+      }),
+    onSuccess: () => {
+      pushToast('Company updated', 'success');
+      setEditOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ['company-detail', selectedId] });
+      void queryClient.invalidateQueries({ queryKey: ['companies'] });
+    },
+    onError: (err) => pushToast(extractApiError(err), 'error'),
+  });
+
   const companies = data?.data ?? [];
 
   return (
@@ -70,7 +93,7 @@ export default function CompaniesPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Companies</h1>
-          <p className="text-sm text-slate-500">Enterprise accounts with associated stakeholders and opportunities.</p>
+          <p className="text-sm text-slate-500">Enterprise accounts with associated stakeholders, opportunities, and activity history.</p>
         </div>
         <Button onClick={() => setCreateOpen(true)}>
           <Plus className="h-4 w-4" /> New Company
@@ -147,14 +170,27 @@ export default function CompaniesPage() {
 
       <Modal open={!!selectedId} onClose={() => setSelectedId(null)} title="Company Profile">
         {detailQuery.isLoading || !detailQuery.data ? (
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-44 w-full" />
         ) : (
           <div className="space-y-4 text-sm">
-            <div>
-              <h3 className="text-lg font-semibold">{detailQuery.data.name}</h3>
-              <p className="text-xs text-slate-500">
-                {detailQuery.data.industry || 'Industry unset'} · {detailQuery.data.domain || 'No domain'}
-              </p>
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-lg font-semibold">{detailQuery.data.name}</h3>
+                <p className="text-xs text-slate-500">
+                  {detailQuery.data.industry || 'Industry unset'} · {detailQuery.data.domain || 'No domain'} · {detailQuery.data.employeeCount ?? '—'} employees
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setEditIndustry(detailQuery.data.industry || '');
+                  setEditEmployees(detailQuery.data.employeeCount ? String(detailQuery.data.employeeCount) : '');
+                  setEditOpen(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </Button>
             </div>
             <div>
               <h4 className="mb-1 text-xs font-semibold uppercase text-slate-600">Contacts</h4>
@@ -178,8 +214,34 @@ export default function CompaniesPage() {
                 ))}
               </ul>
             </div>
+            <div>
+              <h4 className="mb-1 text-xs font-semibold uppercase text-slate-600">Activity History</h4>
+              <ul className="space-y-1 text-xs">
+                {(detailQuery.data.activityAssociations ?? []).map((a) => (
+                  <li key={a.activity.id} className="flex justify-between rounded border border-slate-100 px-3 py-1.5">
+                    <span><Badge className="mr-1">{a.activity.type}</Badge>{a.activity.subject}</span>
+                    <span className="text-slate-400">{formatDateTime(a.activity.occurredAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Edit Company">
+        {detailQuery.data ? (
+          <div className="space-y-3">
+            <Input placeholder="Industry" value={editIndustry} onChange={(e) => setEditIndustry(e.target.value)} />
+            <Input type="number" placeholder="Employee Count" value={editEmployees} onChange={(e) => setEditEmployees(e.target.value)} />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEditOpen(false)}>Cancel</Button>
+              <Button onClick={() => editMutation.mutate({ id: detailQuery.data.id, version: detailQuery.data.version })}>
+                Save Company
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

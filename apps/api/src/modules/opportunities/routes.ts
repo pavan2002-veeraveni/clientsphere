@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
 import {
   ActivityType,
   OpportunityStatus,
@@ -468,5 +469,73 @@ opportunitiesRouter.delete(
     });
 
     sendSuccess(res, 'Team collaborator removed', null);
+  }
+);
+
+opportunitiesRouter.post(
+  '/:id/contacts',
+  requirePermission('opportunities', 'update'),
+  validate({
+    body: z.object({
+      contactId: z.string().min(1),
+      role: z.string().max(80).optional(),
+      isPrimary: z.boolean().default(false),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const opp = await assertOpportunityAccess(req.auth!, String(req.params.id), 'WRITE');
+    const orgId = req.auth!.organizationId;
+    const contact = await prisma.contact.findFirst({
+      where: { id: req.body.contactId, organizationId: orgId, deletedAt: null },
+    });
+    if (!contact) throw new NotFoundError('Contact');
+
+    const link = await prisma.opportunityContact.upsert({
+      where: { opportunityId_contactId: { opportunityId: opp.id, contactId: contact.id } },
+      update: { role: req.body.role || null, isPrimary: req.body.isPrimary },
+      create: {
+        organizationId: orgId,
+        opportunityId: opp.id,
+        contactId: contact.id,
+        role: req.body.role || null,
+        isPrimary: req.body.isPrimary,
+      },
+      include: { contact: true },
+    });
+    sendSuccess(res, 'Contact linked to opportunity', link, 201);
+  }
+);
+
+opportunitiesRouter.post(
+  '/:id/companies',
+  requirePermission('opportunities', 'update'),
+  validate({
+    body: z.object({
+      companyId: z.string().min(1),
+      role: z.string().max(80).optional(),
+      isPrimary: z.boolean().default(false),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const opp = await assertOpportunityAccess(req.auth!, String(req.params.id), 'WRITE');
+    const orgId = req.auth!.organizationId;
+    const company = await prisma.company.findFirst({
+      where: { id: req.body.companyId, organizationId: orgId, deletedAt: null },
+    });
+    if (!company) throw new NotFoundError('Company');
+
+    const link = await prisma.opportunityCompany.upsert({
+      where: { opportunityId_companyId: { opportunityId: opp.id, companyId: company.id } },
+      update: { role: req.body.role || null, isPrimary: req.body.isPrimary },
+      create: {
+        organizationId: orgId,
+        opportunityId: opp.id,
+        companyId: company.id,
+        role: req.body.role || null,
+        isPrimary: req.body.isPrimary,
+      },
+      include: { company: true },
+    });
+    sendSuccess(res, 'Company linked to opportunity', link, 201);
   }
 );

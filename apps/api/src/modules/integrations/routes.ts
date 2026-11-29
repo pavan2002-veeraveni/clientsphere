@@ -424,3 +424,77 @@ integrationsRouter.post(
     sendSuccess(res, 'Consent preference persisted', record, 201);
   }
 );
+
+integrationsRouter.post(
+  '/templates',
+  requirePermission('integrations', 'manage'),
+  validate({
+    body: z.object({
+      name: z.string().min(2).max(120),
+      subject: z.string().min(1).max(200),
+      bodyText: z.string().min(1).max(5000),
+      variables: z.array(z.string()).default([]),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const template = await prisma.emailTemplate.create({
+      data: {
+        organizationId: req.auth!.organizationId,
+        name: req.body.name,
+        subject: req.body.subject,
+        bodyText: req.body.bodyText,
+        variables: req.body.variables,
+      },
+    });
+    sendSuccess(res, 'Email template created', template, 201);
+  }
+);
+
+integrationsRouter.post(
+  '/telephony/simulate',
+  requirePermission('integrations', 'manage'),
+  validate({
+    body: z.object({
+      direction: z.enum(['INBOUND', 'OUTBOUND']).default('OUTBOUND'),
+      toNumber: z.string().min(3).default('+14155550101'),
+      durationSeconds: z.coerce.number().int().min(0).default(240),
+      summary: z.string().default('Simulated sandbox call log'),
+      contactId: z.string().optional(),
+    }),
+  }),
+  async (req: Request, res: Response) => {
+    const orgId = req.auth!.organizationId;
+    const result = await prisma.$transaction(async (tx) => {
+      const act = await tx.activity.create({
+        data: {
+          organizationId: orgId,
+          actorId: req.auth!.userId,
+          type: ActivityType.CALL,
+          subject: `[Mock Telephony] ${req.body.direction} call to ${req.body.toNumber}`,
+          description: req.body.summary,
+          completedAt: new Date(),
+        },
+      });
+      if (req.body.contactId) {
+        await tx.activityAssociation.create({
+          data: { organizationId: orgId, activityId: act.id, contactId: req.body.contactId },
+        });
+      }
+      const call = await tx.call.create({
+        data: {
+          organizationId: orgId,
+          activityId: act.id,
+          direction: req.body.direction as CallDirection,
+          status: CallStatus.COMPLETED,
+          fromNumber: '+18005550100',
+          toNumber: req.body.toNumber,
+          durationSeconds: req.body.durationSeconds,
+          externalCallId: `mock-call-${Date.now()}`,
+          summary: req.body.summary,
+        },
+      });
+      return { activity: act, call };
+    });
+    sendSuccess(res, 'Telephony mock call recorded', result, 201);
+  }
+);

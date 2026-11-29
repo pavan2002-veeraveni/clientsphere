@@ -192,3 +192,26 @@ def test_performance_benchmark_1000_csv_rows_and_500_lead_scores():
     assert len(score_res.json()["results"]) == 500
     assert elapsed_score < 2.0
 
+
+def test_internal_service_token_enforcement(monkeypatch):
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("REQUIRE_INTERNAL_TOKEN", "true")
+    monkeypatch.setenv("INTELLIGENCE_INTERNAL_TOKEN", "secret-ci-token")
+    get_settings.cache_clear()
+
+    try:
+        denied = client.post("/api/v1/scoring/leads", json={"leads": []})
+        assert denied.status_code == 401
+
+        allowed = client.post(
+            "/api/v1/scoring/leads",
+            headers={"X-Internal-Service-Token": "secret-ci-token"},
+            json={"leads": []},
+        )
+        assert allowed.status_code == 200
+    finally:
+        get_settings.cache_clear()
+
+
