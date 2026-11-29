@@ -1,0 +1,25 @@
+{
+  "name": "clientsphere",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ClientSphere – Enterprise CRM, Sales Pipeline & Workflow Automation Platform",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:api": "pnpm --filter @clientsphere/api dev",
+    "dev:worker": "pnpm --filter @clientsphere/api worker",
+    "dev:web": "pnpm --filter @clientsphere/web dev",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @clientsphere/web test:e2e",
+    "prisma:generate": "pnpm --filter @clientsphere/api prisma:generate",
+    "prisma:migrate": "pnpm --filter @clientsphere/api prisma:migrate",
+    "prisma:seed": "pnpm --filter @clientsphere/api prisma:seed"
+  }
+}

@@ -1,0 +1,16 @@
+# Default owners for ClientSphere monorepo
+* @clientsphere-maintainers
+
+# Core Database & Migrations require Principal DB Architect review
+/apps/api/prisma/ @clientsphere-db-architects
+
+# Security, Auth & RBAC require AppSec review
+/apps/api/src/middleware/ @clientsphere-appsec
+/apps/api/src/modules/auth/ @clientsphere-appsec
+
+# Python Intelligence Service
+/services/intelligence/ @clientsphere-ml-intel
+
+# Infrastructure & Deployment
+/infrastructure/ @clientsphere-devops
+/.github/ @clientsphere-devops

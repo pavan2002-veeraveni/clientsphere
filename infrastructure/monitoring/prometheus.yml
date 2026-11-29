@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: clientsphere-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['api:4000']
+  - job_name: clientsphere-intelligence
+    metrics_path: /health
+    static_configs:
+      - targets: ['intelligence:8000']

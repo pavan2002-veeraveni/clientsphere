@@ -1,0 +1,101 @@
+name: ClientSphere CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  node-quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
+      - run: pnpm --filter @clientsphere/shared-types build
+      - run: pnpm --filter @clientsphere/validation build
+      - run: pnpm --filter @clientsphere/api-contracts build
+      - run: pnpm --filter @clientsphere/api exec prisma generate
+        env:
+          DATABASE_URL: postgresql://clientsphere:clientsphere@localhost:5432/clientsphere
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
+  python-intelligence-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Python dependencies
+        working-directory: services/intelligence
+        run: pip install -r requirements.txt
+      - name: Lint with Ruff
+        working-directory: services/intelligence
+        run: ruff check app tests
+      - name: Run Pytest
+        working-directory: services/intelligence
+        run: pytest -v
+
+  integration-db-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clientsphere
+          POSTGRES_PASSWORD: clientsphere_ci_pw
+          POSTGRES_DB: clientsphere
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      DATABASE_URL: postgresql://clientsphere:clientsphere_ci_pw@localhost:5432/clientsphere?schema=public
+      REDIS_URL: redis://localhost:6379
+      RUN_DB_INTEGRATION_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm --filter @clientsphere/shared-types build && pnpm --filter @clientsphere/validation build && pnpm --filter @clientsphere/api-contracts build
+      - run: pnpm --filter @clientsphere/api exec prisma generate
+      - run: pnpm --filter @clientsphere/api exec prisma migrate deploy
+      - run: pnpm --filter @clientsphere/api prisma:seed
+      - run: pnpm --filter @clientsphere/api test:integration
+
+  security-scan-and-docker-build:
+    runs-on: ubuntu-latest
+    needs: [node-quality-and-tests, python-intelligence-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit dependencies
+        run: pnpm audit --audit-level=high || true
+      - name: Build Docker images
+        run: |
+          docker build -f infrastructure/docker/api.Dockerfile -t clientsphere-api:${{ github.sha }} .
+          docker build -f infrastructure/docker/web.Dockerfile -t clientsphere-web:${{ github.sha }} .
+          docker build -f services/intelligence/Dockerfile -t clientsphere-intelligence:${{ github.sha }} services/intelligence

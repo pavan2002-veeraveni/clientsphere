@@ -1,0 +1,146 @@
+{
+  "info": {
+    "name": "ClientSphere Enterprise CRM API v1",
+    "_postman_id": "a7a3e6b0-4f9b-4e84-8f33-clientsphere-v1",
+    "description": "Complete Postman collection for ClientSphere REST API v1.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000/api/v1" },
+    { "key": "accessToken", "value": "" },
+    { "key": "leadId", "value": "" },
+    { "key": "contactId", "value": "" },
+    { "key": "companyId", "value": "" },
+    { "key": "opportunityId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (Seeded Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@acme.clientsphere.local\",\n  \"password\": \"ClientSphere!2026\",\n  \"organizationSlug\": \"acme-cloud\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Current Profile (/me)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/auth/me" }
+        },
+        {
+          "name": "Refresh Token Rotation",
+          "request": { "method": "POST", "url": "{{baseUrl}}/auth/refresh" }
+        },
+        {
+          "name": "Logout",
+          "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" }
+        }
+      ]
+    },
+    {
+      "name": "Leads",
+      "item": [
+        { "name": "List Leads", "request": { "method": "GET", "url": "{{baseUrl}}/leads?page=1&limit=20" } },
+        {
+          "name": "Create Lead",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/leads",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Lovelace\",\n  \"email\": \"ada@analytical.example.com\",\n  \"companyName\": \"Analytical Engines Ltd\",\n  \"jobTitle\": \"VP of Architecture\",\n  \"source\": \"DEMO_REQUEST\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Convert Lead",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/leads/{{leadId}}/convert",
+            "body": { "mode": "raw", "raw": "{\n  \"createOpportunity\": true,\n  \"opportunityAmount\": 95000\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Contacts & Companies (M2M)",
+      "item": [
+        { "name": "List Contacts", "request": { "method": "GET", "url": "{{baseUrl}}/contacts" } },
+        {
+          "name": "Associate Contact with Company",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/contacts/{{contactId}}/companies",
+            "body": { "mode": "raw", "raw": "{\n  \"companyId\": \"{{companyId}}\",\n  \"role\": \"Board Advisor\",\n  \"isPrimary\": false\n}" }
+          }
+        },
+        { "name": "List Companies", "request": { "method": "GET", "url": "{{baseUrl}}/companies" } }
+      ]
+    },
+    {
+      "name": "Opportunities & Pipelines",
+      "item": [
+        { "name": "List Opportunities", "request": { "method": "GET", "url": "{{baseUrl}}/opportunities" } },
+        {
+          "name": "Add Opportunity Collaboration Team Member",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/opportunities/{{opportunityId}}/team",
+            "body": { "mode": "raw", "raw": "{\n  \"userId\": \"<user-id>\",\n  \"teamRole\": \"CO_OWNER\",\n  \"accessLevel\": \"WRITE\"\n}" }
+          }
+        },
+        { "name": "List Pipelines & Stages", "request": { "method": "GET", "url": "{{baseUrl}}/pipelines" } }
+      ]
+    },
+    {
+      "name": "Activities, Tasks, Imports & Automation",
+      "item": [
+        { "name": "List Activities", "request": { "method": "GET", "url": "{{baseUrl}}/activities" } },
+        { "name": "List Tasks", "request": { "method": "GET", "url": "{{baseUrl}}/tasks" } },
+        { "name": "List Import Jobs", "request": { "method": "GET", "url": "{{baseUrl}}/imports" } },
+        { "name": "List Duplicate Candidates", "request": { "method": "GET", "url": "{{baseUrl}}/deduplication/candidates" } },
+        { "name": "List Automation Rules", "request": { "method": "GET", "url": "{{baseUrl}}/automation/rules" } },
+        { "name": "List Automation Executions", "request": { "method": "GET", "url": "{{baseUrl}}/automation/executions" } }
+      ]
+    },
+    {
+      "name": "Analytics, Forecasting, Integrations & Audit",
+      "item": [
+        { "name": "Dashboard Summary", "request": { "method": "GET", "url": "{{baseUrl}}/analytics/dashboard" } },
+        { "name": "Revenue Forecast", "request": { "method": "GET", "url": "{{baseUrl}}/forecasting" } },
+        { "name": "Integrations Overview", "request": { "method": "GET", "url": "{{baseUrl}}/integrations" } },
+        {
+          "name": "Inbound Lead Capture Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-API-Key", "value": "dev-lead-capture-api-key" }
+            ],
+            "url": "{{baseUrl}}/integrations/webhooks/lead-capture",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organizationSlug\": \"acme-cloud\",\n  \"idempotencyKey\": \"evt-demo-001\",\n  \"firstName\": \"Grace\",\n  \"lastName\": \"Hopper\",\n  \"email\": \"grace@navy.example.com\",\n  \"consentEmail\": true\n}"
+            }
+          }
+        },
+        { "name": "Audit Logs", "request": { "method": "GET", "url": "{{baseUrl}}/audit" } },
+        { "name": "Organization Settings", "request": { "method": "GET", "url": "{{baseUrl}}/organizations/current" } }
+      ]
+    }
+  ]
+}
